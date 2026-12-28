@@ -150,6 +150,29 @@ function isPublicHttps(url: string | undefined | null): url is string {
   }
 }
 
+/** Brasília, sem horário de verão. */
+const BRT_MS = 3 * 60 * 60 * 1000;
+
+/** Formato que o Mercado Pago pede: "2026-12-31T23:59:59.000-03:00". */
+function mpDate(date: Date): string {
+  return new Date(date.getTime() - BRT_MS).toISOString().replace("Z", "-03:00");
+}
+
+/**
+ * Validade da cobrança: do link (`expires`/`expiration_date_*`) e do código
+ * PIX gerado nele (`date_of_expiration`). O início é a meia-noite de hoje, e
+ * não "agora", para repetir a requisição no mesmo dia mandar o mesmo corpo.
+ */
+export function expirationFields(expiresAt: Date, now = new Date()) {
+  const today = mpDate(now).slice(0, 10);
+  return {
+    expires: true,
+    expiration_date_from: `${today}T00:00:00.000-03:00`,
+    expiration_date_to: mpDate(expiresAt),
+    date_of_expiration: mpDate(expiresAt),
+  };
+}
+
 export function createPreference(params: {
   title: string;
   amountBRL: number;
@@ -157,6 +180,8 @@ export function createPreference(params: {
   externalReference: string;
   idempotencyKey: string;
   onlyPix?: boolean;
+  /** Depois disto o link e o PIX não aceitam mais pagamento. */
+  expiresAt?: Date;
   backUrl?: string;
   notificationUrl?: string;
 }): Promise<PreferenceResponse> {
@@ -175,6 +200,7 @@ export function createPreference(params: {
       ],
       payer: { email: params.payerEmail },
       external_reference: params.externalReference,
+      ...(params.expiresAt ? expirationFields(params.expiresAt) : {}),
       ...(back
         ? { back_urls: { success: back, pending: back, failure: back }, auto_return: "approved" }
         : {}),

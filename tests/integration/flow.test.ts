@@ -22,6 +22,7 @@ vi.mock("next/server", async (original) => {
 const MP_SECRET = "mp-webhook-secret";
 const ADMIN_TOKEN = "admin-token-de-teste-com-mais-de-32-caracteres";
 const mpPayments: Record<string, object> = {};
+const mpPreferences: { key: unknown; body: Record<string, unknown> }[] = [];
 const mpPreapprovals: Record<string, Record<string, unknown>> = {};
 const received: { headers: http.IncomingHttpHeaders; body: string }[] = [];
 let appStatus = 200;
@@ -79,6 +80,7 @@ describe.skipIf(!DB)("fluxo do hub (Postgres real)", () => {
         const match = req.url?.match(/\/v1\/payments\/(\d+)/);
         const pre = req.url?.match(/^\/preapproval\/([^/?]+)/);
         if (req.method === "POST" && req.url === "/checkout/preferences") {
+          mpPreferences.push({ key: req.headers["x-idempotency-key"], body: JSON.parse(raw) });
           res.end(JSON.stringify({ id: "pref-1", init_point: "https://mp.test/checkout/pref-1" }));
         } else if (req.method === "POST" && req.url === "/preapproval") {
           const body = JSON.parse(raw);
@@ -162,6 +164,36 @@ describe.skipIf(!DB)("fluxo do hub (Postgres real)", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ preferenceId: "pref-1", checkoutUrl: "https://mp.test/checkout/pref-1" });
     expect(await prisma.charge.count({ where: { reference: "shop-1" } })).toBe(1);
+  });
+
+  it("repassa o prazo ao Mercado Pago; sem prazo, nada muda", async () => {
+    const { POST } = await import("@/app/api/charges/route");
+    const call = (extra: object) =>
+      POST(
+        new Request("http://hub/api/charges", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${barberKey}` },
+          body: JSON.stringify({ reference: "b-1", title: "x", amountCents: 7990, payerEmail: "a@b.com", ...extra }),
+        })
+      );
+    mpPreferences.length = 0;
+    expect((await call({})).status).toBe(200);
+    expect(mpPreferences[0].body).not.toHaveProperty("expires");
+    expect(mpPreferences[0].body).not.toHaveProperty("date_of_expiration");
+    expect(mpPreferences[0].key).toBe("pref-barber-b-1-7990");
+
+    expect((await call({ expiresAt: "2099-12-26T02:59:59.000Z" })).status).toBe(200);
+    expect(mpPreferences[1].body).toMatchObject({
+      expires: true,
+      expiration_date_from: expect.stringMatching(/T00:00:00\.000-03:00$/),
+      expiration_date_to: "2099-12-25T23:59:59.000-03:00",
+      date_of_expiration: "2099-12-25T23:59:59.000-03:00",
+    });
+    expect(mpPreferences[1].key).not.toBe(mpPreferences[0].key);
+
+    expect((await call({ expiresAt: "2020-01-01T00:00:00Z" })).status).toBe(400);
+    expect((await call({ expiresAt: "amanhã" })).status).toBe(400);
+    expect(mpPreferences).toHaveLength(2);
   });
 
   it("pagamento aprovado do Studio chega ao Studio, assinado, e não duplica", async () => {
