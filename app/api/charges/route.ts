@@ -15,6 +15,11 @@ const schema = z.object({
   backUrl: z.url().optional(),
   /** Muda a chave de idempotência (ex.: ciclo + preço) para permitir nova cobrança. */
   idempotencySuffix: z.string().max(80).optional(),
+  /** Prazo para pagar (ISO 8601). Sem ele, a cobrança não expira. */
+  expiresAt: z.iso
+    .datetime({ offset: true })
+    .refine((v) => new Date(v).getTime() > Date.now(), "O prazo precisa estar no futuro.")
+    .optional(),
 });
 
 /**
@@ -41,8 +46,9 @@ export async function POST(request: Request) {
       amountBRL: input.amountCents / 100,
       payerEmail: input.payerEmail,
       externalReference: buildReference(app.slug, input.reference),
-      idempotencyKey: `pref-${app.slug}-${input.reference}-${input.amountCents}${input.idempotencySuffix ? `-${input.idempotencySuffix}` : ""}`,
+      idempotencyKey: `pref-${app.slug}-${input.reference}-${input.amountCents}${input.idempotencySuffix ? `-${input.idempotencySuffix}` : ""}${input.expiresAt ? `-exp${new Date(input.expiresAt).getTime()}` : ""}`,
       onlyPix: input.onlyPix,
+      expiresAt: input.expiresAt ? new Date(input.expiresAt) : undefined,
       backUrl: input.backUrl,
       notificationUrl,
     });

@@ -27,6 +27,7 @@ const res = await fetch(`${process.env.NODUM_PAY_URL}/api/charges`, {
     onlyPix: true,                    // opcional
     backUrl: "https://studio.nodumsolucoes.com/assinatura?retorno=1", // opcional (HTTPS)
     idempotencySuffix: "MENSAL-4990", // opcional: permite nova cobrança para a mesma referência
+    expiresAt: "2026-12-31T23:59:59-03:00", // opcional: prazo; depois disso o link e o PIX expiram no Mercado Pago
   }),
 });
 const { checkoutUrl, preferenceId } = await res.json();
